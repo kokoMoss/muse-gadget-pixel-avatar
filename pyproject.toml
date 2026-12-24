@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "muse-gadget-pixel-avatar"
+version = "0.1.0"
+description = "Build .mspix pixel avatar packs for Muse Gadget devices from per-state clips"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = ["Pillow"]
+
+[project.scripts]
+muse-pixel-avatar = "muse_pixel_avatar:main"
+
+[tool.setuptools]
+py-modules = ["muse_pixel_avatar"]
+packages = ["avatar_pixel"]

@@ -1,0 +1,126 @@
+# muse-gadget-pixel-avatar
+
+Muse Gadget（M5Stack StickS3 など）の画面アバターを、**自分のMuseの姿**に
+差し替えるためのドット絵パック（`.mspix`）を作るツールです。
+
+やることは3つだけを目標にしています。
+
+1. アバター対応ファームウェアを焼く（準備中。下の「前提」を参照）
+2. 自分のMuseに「StickS3用アバター素材を作って」と頼む
+   （渡す文章は [MUSE_RECIPE.md](MUSE_RECIPE.md) にあります）
+3. このツールでパック化して、USBで実機へ入れる
+
+> **前提（正直な現状）**
+> StickS3向けに、ドット絵パックを受け付けるファームウェア
+> （`CONFIG_MUSE_PIXEL_AVATAR` 有効＋保存領域あり）は現在準備中です。
+> このツールでパックを作るところまでは今すぐ試せますが、実機反映は
+> 対応ファームウェアの公開後になります。16MBフラッシュの機種
+> （CoreS3 など）ではSDK標準パーティションに保存領域があります。
+
+## 使い方
+
+必要なもの: Python 3.10+、Pillow。動画素材を使う場合だけ ffmpeg。
+
+```sh
+pip install pillow
+git clone https://github.com/kokoMoss/muse-gadget-pixel-avatar.git
+cd muse-gadget-pixel-avatar
+```
+
+素材フォルダを用意します。状態名のファイル（または連番PNGのフォルダ）を
+置くだけです。最低限 `idle`（待機中）があれば動きます。
+
+```text
+my-avatar/
+  idle.gif        # 待機中（必須）
+  listening.mp4   # 聞き取り中
+  thinking.gif    # 考え中
+  speaking.webm   # 話し中
+  happy.png       # 嬉しいとき
+```
+
+対応する状態名: `idle` / `listening` / `thinking` / `working` /
+`speaking` / `happy` / `tap` / `boot` / `error` / `off`
+（足りない状態は自動で `idle` などにフォールバックします）
+
+対応形式: 動画（mp4/mov/webm/mkv/avi）、GIF、APNG、WebP、PNG、JPEG、
+連番PNGフォルダ。
+
+```sh
+python muse_pixel_avatar.py my-avatar
+# → avatar.mspix / avatar.preview.png / avatar.manifest.json ができます
+```
+
+パックの上限は64KiBと小さいため、収まらない場合はフレーム間引き・
+縮小・減色を自動で調整します（調整内容は表示されます）。
+プレビューPNGは実機表示そのもののドット絵です。まずこれを見て
+気に入るか確認してください。
+
+状態ごとに直接指定もできます。
+
+```sh
+python muse_pixel_avatar.py --action idle=idle.mp4 --action speaking=talk.gif
+```
+
+### 実機へ入れる（対応ファームウェア公開後）
+
+[Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk) を取得し、
+StickS3をUSBで繋いで:
+
+```sh
+python muse_pixel_avatar.py my-avatar --install --port COM5 --sdk path/to/muse-gadget-sdk
+```
+
+入れたら実機の Settings > Avatar > Source で Local Pixel Pack を選びます。
+ポートは Windows なら `COM5` など、macOS/Linux なら `/dev/ttyACM0` などです。
+
+### サンプルで試す
+
+自作の合成キャラクター素材を生成して、パック化まで試せます。
+
+```sh
+python examples/make_sample.py sample-avatar
+python muse_pixel_avatar.py sample-avatar
+```
+
+## 自分のMuseに素材を作らせる
+
+[MUSE_RECIPE.md](MUSE_RECIPE.md) の文章を自分のMuseに渡すと、
+状態別素材をこのツールがそのまま読める形で出力してくれる想定です。
+素材を自分で用意する場合も、同じ仕様に合わせるときれいに収まります。
+
+## オプション
+
+```text
+--profile 48    ドット絵の1辺ピクセル数（32/48/64/96/128、既定48）
+--colors 24     色数（2..64、既定24）
+--fps 10        動画から抜くフレームレート
+--max-frames 24 1状態あたりの最大フレーム数（上限30）
+--dither        ディザを有効にする
+--remove-white-background  均一な白背景を透過にする
+```
+
+## 仕組みと出典
+
+パック化の核は Muse Gadget SDK の `avatar_pixel` コンバータ
+（Apache-2.0）を同梱しています（[NOTICE](NOTICE) 参照）。
+このツールはその前処理（動画→フレーム、フォルダ走査、容量の自動調整）と
+USBインストールの呼び出しを束ねたラッパーです。
+既定アバター素材やMetaのキャラクターは含みません。
+
+## テスト
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+## English summary
+
+Build a `.mspix` pixel-avatar pack for Muse Gadget devices (e.g. M5Stack
+StickS3) from per-state clips (video/GIF/APNG/WebP/PNG frames), with automatic
+fitting to the 64 KiB pack limit. Includes a recipe you can hand to your own
+Muse so it generates the state clips in the exact layout this tool reads.
+Note: a StickS3 firmware build with pixel-avatar support is still in
+preparation; pack building works today, on-device install needs that firmware
+plus the Muse Gadget SDK helper. Apache-2.0; bundles the SDK's `avatar_pixel`
+converter (see NOTICE).

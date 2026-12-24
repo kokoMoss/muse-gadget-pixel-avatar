@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.mspix
+*.preview.png
+*.manifest.json
+sample-avatar/
