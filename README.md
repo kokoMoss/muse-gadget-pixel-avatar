@@ -17,7 +17,27 @@ Muse Gadget（M5Stack StickS3 など）の画面アバターを、**自分のMus
 > 対応ファームウェアの公開後になります。16MBフラッシュの機種
 > （CoreS3 など）ではSDK標準パーティションに保存領域があります。
 
-## 使い方
+## ブラウザ版（おすすめ）
+
+**https://kokomoss.github.io/muse-gadget-pixel-avatar/**
+
+インストール不要で、素材をドラッグ＆ドロップするだけでパック化できます。
+変換は全部ブラウザの中で行い、素材はサーバーに送られません。
+
+1. `idle.gif` などの状態別素材をページへまとめてドロップする
+   （ファイル名で状態を自動判定。状態ごとの枠へ直接入れてもOK）
+2. 「パックを作る」を押して、StickS3画面風プレビューを確認する
+   （64KiB上限に収まらない場合は自動調整され、内容が表示されます）
+3. `.mspix` をダウンロードするか、Chrome / Edge なら
+   「USBでStickS3へインストール」ボタンで直接入れられます
+   （WebSerial使用。対応外ブラウザではダウンロードしてCLI版で入れてください）
+
+対応形式: GIF / APNG / アニメーションWebP / PNG / JPEG / 連番PNG /
+動画（ブラウザで再生できる mp4 / mov / webm など）。
+アニメーションのフレーム展開とUSBインストールは Chrome / Edge 前提です。
+実機インストールはまだ実機未検証です。
+
+## CLI版の使い方
 
 必要なもの: Python 3.10+、Pillow。動画素材を使う場合だけ ffmpeg。
 
@@ -118,9 +138,12 @@ python -m unittest discover -s tests -v
 
 Build a `.mspix` pixel-avatar pack for Muse Gadget devices (e.g. M5Stack
 StickS3) from per-state clips (video/GIF/APNG/WebP/PNG frames), with automatic
-fitting to the 64 KiB pack limit. Includes a recipe you can hand to your own
+fitting to the 64 KiB pack limit. The browser version at
+https://kokomoss.github.io/muse-gadget-pixel-avatar/ does everything
+client-side (drag & drop, preview, download, WebSerial install in
+Chrome/Edge; nothing is uploaded). Includes a recipe you can hand to your own
 Muse so it generates the state clips in the exact layout this tool reads.
 Note: a StickS3 firmware build with pixel-avatar support is still in
 preparation; pack building works today, on-device install needs that firmware
-plus the Muse Gadget SDK helper. Apache-2.0; bundles the SDK's `avatar_pixel`
-converter (see NOTICE).
+and is not yet verified on real hardware. Apache-2.0; bundles the SDK's
+`avatar_pixel` converter (see NOTICE).

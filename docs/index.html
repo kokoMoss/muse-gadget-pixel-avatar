@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StickS3 ドット絵アバター作成ツール（ブラウザ版）</title>
+<meta name="description" content="Muse Gadget（M5Stack StickS3）の画面アバターを自分のMuseの姿に差し替えるドット絵パック（.mspix）を、ブラウザだけで作るツール。素材はサーバーに送られません。">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>StickS3 ドット絵アバター作成ツール</h1>
+  <p class="lead">
+    状態別の素材（GIF / APNG / WebP / 連番PNG / 動画）を入れるだけで、
+    Muse Gadget 用のドット絵パック（<code>.mspix</code>）を作れます。
+    変換は全部このブラウザの中で行い、<strong>素材はサーバーに送られません</strong>。
+  </p>
+  <p class="en">Build a .mspix pixel-avatar pack for Muse Gadget (M5Stack StickS3)
+  entirely in your browser. Nothing is uploaded.</p>
+  <div class="notice warn">
+    <strong>前提（正直な現状）</strong>:
+    StickS3向けにドット絵パックを受け付けるアバター対応ファームウェアは
+    現在準備中です。パック作成とダウンロードは今すぐ試せますが、
+    実機へのインストールは対応ファームウェア公開後になります。
+    このブラウザ版の実機インストールも<strong>まだ実機未検証</strong>です。
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2>1. 素材を入れる</h2>
+    <p>
+      自分のMuseに素材を作らせる場合は
+      <a href="https://github.com/kokoMoss/muse-gadget-pixel-avatar/blob/main/MUSE_RECIPE.md">MUSE_RECIPE.md</a>
+      の文章を渡してください。出力された <code>idle.gif</code> などを、
+      下の枠へまとめてドラッグ＆ドロップできます（ファイル名で状態を自動判定）。
+      状態ごとの枠へ直接入れることもできます。<code>idle</code>（待機中）だけでも成立し、
+      足りない状態は自動でフォールバックします。
+    </p>
+    <div id="global-drop" class="global-drop" tabindex="0">
+      ここへ素材をまとめてドロップ（idle.gif / speaking.mp4 / idle-01.png …）
+      <br><span class="en">Drop state clips here; filenames decide the state.</span>
+    </div>
+    <div id="actions" class="actions"></div>
+    <p class="note">
+      対応形式: GIF / APNG / アニメーションWebP / PNG / JPEG / 連番PNG（複数選択）/
+      動画（mp4 / mov / webm など、ブラウザで再生できるもの）。
+      正方形・背景透過・キャラクターの位置一定がきれいに収まるコツです。
+      1状態あたり最大30フレーム、全体で最大120フレームまで使います。
+    </p>
+  </section>
+
+  <section>
+    <h2>2. 設定とプレビュー</h2>
+    <div class="settings">
+      <label>ドット絵の大きさ
+        <select id="profile">
+          <option value="32">32 × 32</option>
+          <option value="48" selected>48 × 48（既定）</option>
+          <option value="64">64 × 64</option>
+          <option value="96">96 × 96</option>
+          <option value="128">128 × 128</option>
+        </select>
+      </label>
+      <label>色数
+        <select id="colors">
+          <option value="8">8色</option>
+          <option value="12">12色</option>
+          <option value="16">16色</option>
+          <option value="24" selected>24色（既定）</option>
+          <option value="32">32色</option>
+          <option value="48">48色</option>
+          <option value="64">64色</option>
+        </select>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="white-bg"> 白背景を透過にする
+      </label>
+      <button id="build" type="button">パックを作る</button>
+    </div>
+    <p class="note">
+      パック上限は64KiBです。収まらない場合はフレーム間引き→縮小→減色の順に
+      自動調整し、調整内容を表示します。
+    </p>
+    <div class="preview-wrap">
+      <div class="device">
+        <canvas id="preview" width="135" height="240"></canvas>
+        <div class="device-label">StickS3 画面イメージ（135×240）</div>
+      </div>
+      <div class="preview-side">
+        <label>プレビューする状態
+          <select id="preview-action"></select>
+        </label>
+        <div id="result" class="result" aria-live="polite">
+          まだパックを作っていません。idle の素材を入れて「パックを作る」を押してください。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. ダウンロード／実機へ入れる</h2>
+    <div class="buttons">
+      <button id="download" type="button" disabled>.mspix をダウンロード</button>
+      <button id="install" type="button" disabled>USBでStickS3へインストール</button>
+    </div>
+    <p id="serial-note" class="note"></p>
+    <p class="note">
+      USBインストールは WebSerial を使うため Chrome / Edge が前提です。
+      StickS3をUSBで繋いでボタンを押し、ポートを選んでください。
+      インストール後は実機の Settings &gt; Avatar &gt; Source で
+      Local Pixel Pack を選びます（このツールは選択まで自動で行います）。
+      ペアリング済みで、アバター対応ファームウェアが入っていることが前提です。
+    </p>
+    <pre id="log" class="log" aria-live="polite"></pre>
+  </section>
+</main>
+
+<footer>
+  <p>
+    パック形式は Muse Gadget SDK の <code>protocols/PIXEL_AVATAR.md</code> に準拠。
+    Apache-2.0。既定アバター素材やMetaのキャラクターは含みません。
+    CLI版とレシピは
+    <a href="https://github.com/kokoMoss/muse-gadget-pixel-avatar">GitHubリポジトリ</a>へ。
+  </p>
+  <p class="en">Apache-2.0. No default avatar assets included. Real-device install is not yet verified.</p>
+</footer>
+
+<script src="mspix.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
