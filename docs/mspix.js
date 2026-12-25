@@ -12,7 +12,8 @@
  *   reserved u16=0.
  *   Per frame: duration_ms u16, palette_count u16, payload_size u32,
  *   frame_crc u32, then RGB565 palette, palette indices, A8 alpha.
- * Limits: pack <= 65536 bytes, <=120 frames total, <=30 frames/action,
+ * Limits: pack <= 512 KiB by default (extended firmware; pass 65536 for
+ * stock firmware), <=120 frames total, <=30 frames/action,
  * frame duration 20..5000 ms, action duration <=30000 ms, idle required
  * and looping. boot/happy/tap default to one-shot, others loop
  * (same defaults as the SDK converter).
@@ -25,7 +26,8 @@
     happy: 5, tap: 6, boot: 7, error: 8, off: 9
   };
   var ONCE_ACTIONS = { boot: true, happy: true, tap: true };
-  var MAX_PACK_BYTES = 65536;
+  var MAX_PACK_BYTES = 512 * 1024; // extended firmware limit
+  var OFFICIAL_MAX_PACK_BYTES = 65536; // stock SDK firmware limit
   var MAX_TOTAL_FRAMES = 120;
   var MAX_ACTION_FRAMES = 30;
   var MIN_FRAME_MS = 20;
@@ -191,7 +193,8 @@
    * resized to profile x profile. sourceKey: 32-byte Uint8Array.
    * Throws Error with a fixed code string on limit violations.
    */
-  function buildPack(actions, profile, colors, sourceKey) {
+  function buildPack(actions, profile, colors, sourceKey, maxPackBytes) {
+    maxPackBytes = maxPackBytes || MAX_PACK_BYTES;
     if (!Array.isArray(actions) || actions.length === 0) throw new Error("invalid_actions");
     if (!sourceKey || sourceKey.length !== 32) throw new Error("invalid_source_key");
     var names = actions.map(function (a) { return a.name; });
@@ -256,7 +259,7 @@
     });
 
     var total = 64 + payloadSize;
-    if (total > MAX_PACK_BYTES) throw new Error("pack_bytes_exceeded");
+    if (total > maxPackBytes) throw new Error("pack_bytes_exceeded");
     var pack = new Uint8Array(total);
     var offset = 64;
     chunks.forEach(function (chunk) { pack.set(chunk, offset); offset += chunk.length; });
@@ -311,6 +314,7 @@
     ACTION_IDS: ACTION_IDS,
     ONCE_ACTIONS: ONCE_ACTIONS,
     MAX_PACK_BYTES: MAX_PACK_BYTES,
+    OFFICIAL_MAX_PACK_BYTES: OFFICIAL_MAX_PACK_BYTES,
     MAX_TOTAL_FRAMES: MAX_TOTAL_FRAMES,
     MAX_ACTION_FRAMES: MAX_ACTION_FRAMES,
     crc32: crc32,

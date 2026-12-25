@@ -20,7 +20,8 @@ MAX_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_ANIMATION_INPUT_BYTES = 8 * 1024 * 1024
 MAX_EDGE = 2048
 MAX_SOURCE_PIXELS = 4_194_304
-MAX_PACK_BYTES = 65_536
+MAX_PACK_BYTES = 512 * 1024  # extended firmware limit
+OFFICIAL_MAX_PACK_BYTES = 65_536  # stock SDK firmware limit
 MAX_PREVIEW_BYTES = 512 * 1024
 PREVIEW_SCALE = 4
 PROFILES = (64, 96)
@@ -49,7 +50,7 @@ MAX_TOTAL_FRAMES = 120
 MIN_FRAME_MS = 20
 MAX_FRAME_MS = 5000
 MAX_ACTION_MS = 30000
-ANIMATION_PROFILES = (32, 48, 64, 96, 128)
+ANIMATION_PROFILES = (32, 36, 40, 44, 48, 56, 64, 96, 128)
 DEFAULT_ANIMATION_PROFILE = 48
 DEFAULT_FRAME_MS = 100
 assert HEADER.size == 64
@@ -247,13 +248,13 @@ def _indices(pixels, palette, width, dither):
     return bytes(indices)
 
 
-def validate_pack(pack: bytes) -> dict:
+def validate_pack(pack: bytes, max_pack_bytes: int = MAX_PACK_BYTES) -> dict:
     """Validate an immutable pack before handing it to a generic installer.
 
     No ownership/trust assertion is made: source_key is opaque, caller-supplied
     generation data. Device binding is outside this converter's responsibility.
     """
-    if type(pack) is not bytes or not 64 <= len(pack) <= MAX_PACK_BYTES:
+    if type(pack) is not bytes or not 64 <= len(pack) <= max_pack_bytes:
         raise AvatarError("invalid_pack_size")
     magic, total, width, height, count, flags, caps, key, payload_crc, header_crc = (
         HEADER.unpack_from(pack)
@@ -379,6 +380,7 @@ def compile_image(
     dither=False,
     source_key=None,
     remove_white_background=False,
+    max_pack_bytes=MAX_PACK_BYTES,
     _allow_extended_profile=False,
     _decoded=None,
 ) -> Compilation:
@@ -437,7 +439,7 @@ def compile_image(
             else hashlib.sha256(encoded).digest()
         )
         total = 64 + len(payload)
-        if total > MAX_PACK_BYTES:
+        if total > max_pack_bytes:
             raise AvatarError("pack_bytes_exceeded")
         header = HEADER.pack(
             MAGIC,
@@ -453,7 +455,7 @@ def compile_image(
         )
         header = header[:60] + struct.pack("<I", zlib.crc32(header[:60]))
         pack = header + payload
-        manifest = validate_pack(pack)
+        manifest = validate_pack(pack, max_pack_bytes)
 
         # Preview is the actual RGB565/A8 sprite, not an unquantized approximation.
         canvas.putdata(
@@ -583,6 +585,7 @@ def compile_actions(
     once=(),
     loop=(),
     remove_white_background=False,
+    max_pack_bytes=MAX_PACK_BYTES,
 ) -> Compilation:
     """Compile ordered still frames or bounded GIF/APNG/WebP clips to MSPIX02."""
     validate_options(
@@ -669,6 +672,7 @@ def compile_actions(
                     dither=dither,
                     source_key=key.hex(),
                     remove_white_background=remove_white_background,
+                    max_pack_bytes=max_pack_bytes,
                     _allow_extended_profile=True,
                     _decoded=frame,
                 )
@@ -681,7 +685,7 @@ def compile_actions(
                     preview_png = compiled.preview_png
                 if (
                     len(payload) + action_size + FRAME_HEADER.size + len(frame_payload)
-                    > MAX_PACK_BYTES
+                    > max_pack_bytes
                 ):
                     raise AvatarError("pack_bytes_exceeded")
                 action_frames.append((duration, frame_colors, frame_payload))
@@ -725,7 +729,7 @@ def compile_actions(
     if preview_png is None:
         raise AvatarError("idle_action_required")
     total = 64 + len(payload)
-    if total > MAX_PACK_BYTES:
+    if total > max_pack_bytes:
         raise AvatarError("pack_bytes_exceeded")
     header = HEADER.pack(
         ANIMATION_MAGIC,
@@ -741,7 +745,7 @@ def compile_actions(
     )
     header = header[:60] + struct.pack("<I", zlib.crc32(header[:60]))
     pack = header + payload
-    manifest = validate_pack(pack)
+    manifest = validate_pack(pack, max_pack_bytes)
     manifest.update(
         {"requested_colors": colors, "dither": dither, "actions": summaries}
     )

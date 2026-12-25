@@ -320,17 +320,6 @@ function removeWhiteBackground(imageData) {
   }
 }
 
-function thinByStride(frames, stride) {
-  if (stride === 1) return frames;
-  const out = [];
-  for (let i = 0; i < frames.length; i += stride) {
-    let durationMs = 0;
-    for (let j = i; j < Math.min(frames.length, i + stride); j++) durationMs += frames[j].durationMs;
-    out.push({ canvas: frames[i].canvas, durationMs });
-  }
-  return out;
-}
-
 async function sourceKeyBytes() {
   // Local content digest, same construction as the SDK converter when no
   // --source-key is given. The USB installer replaces it with the device
@@ -363,6 +352,43 @@ async function sourceKeyBytes() {
   return out;
 }
 
+
+const PROFILE_CANDIDATES = [128, 96, 64, 56, 48, 44, 40, 36, 32];
+// idle/speaking are on screen most, so they get extra frames first.
+const PRIORITY_CYCLE = [
+  "idle", "speaking", "idle", "speaking", "listening", "thinking",
+  "working", "happy", "tap", "boot", "error", "off",
+];
+
+// Split the byte budget into per-action frame counts. One frame costs
+// 12 (header) + 2*colors (palette) + 2*profile^2 (indices + alpha);
+// overhead is the 64-byte pack header plus 8 bytes per action.
+// Returns null when even one frame per action does not fit.
+function allocateFrames(counts, profile, colors, limit) {
+  const frameCost = 12 + 2 * colors + 2 * profile * profile;
+  const overhead = 64 + 8 * Object.keys(counts).length;
+  let budget = Math.min(Math.floor((limit - overhead) / frameCost),
+    Mspix.MAX_TOTAL_FRAMES);
+  const names = Object.keys(counts);
+  if (budget < names.length) return null;
+  const alloc = {};
+  for (const name of names) alloc[name] = 1;
+  let remaining = budget - names.length;
+  while (remaining > 0) {
+    let progressed = false;
+    for (const name of PRIORITY_CYCLE) {
+      if (remaining <= 0) break;
+      if (name in alloc && alloc[name] < counts[name]) {
+        alloc[name]++;
+        remaining--;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return alloc;
+}
+
 async function build() {
   const resultEl = $("result");
   resultEl.classList.remove("error");
@@ -373,46 +399,51 @@ async function build() {
   }
   const wantedProfile = Number($("profile").value);
   const wantedColors = Number($("colors").value);
+  const limit = Number($("pack-limit").value) * 1024;
   const whiteBg = $("white-bg").checked;
-  const profiles = [...new Set([wantedProfile, 48, 32].filter((p) => p <= wantedProfile))];
+  const profiles = PROFILE_CANDIDATES.filter((p) => p <= wantedProfile);
   const colorOptions = [...new Set([wantedColors, 16, 12, 8].filter((c) => c <= wantedColors))];
   const key = await sourceKeyBytes();
+  const names = ACTION_NAMES.filter((n) => store.has(n));
+  const counts = {};
+  for (const name of names) counts[name] = store.get(name).frames.length;
   let lastError = null;
 
-  for (const stride of [1, 2, 3, 4, 6, 8]) {
-    for (const profile of profiles) {
-      // Render RGBA once per (stride, profile); colors only affect quantization.
-      const actions = ACTION_NAMES.filter((n) => store.has(n)).map((name) => ({
+  for (const profile of profiles) {
+    for (const colors of colorOptions) {
+      const alloc = allocateFrames(counts, profile, colors, limit);
+      if (!alloc) continue;
+      const actions = names.map((name) => ({
         name,
-        frames: thinByStride(store.get(name).frames, stride).map((frame) => ({
+        frames: thinToMax(store.get(name).frames, alloc[name]).map((frame) => ({
           rgba: renderRgba(frame.canvas, profile, whiteBg),
           durationMs: frame.durationMs,
         })),
       }));
-      const totalFrames = actions.reduce((n, a) => n + a.frames.length, 0);
-      if (totalFrames > Mspix.MAX_TOTAL_FRAMES) { lastError = new Error("animation_frame_count_exceeded"); continue; }
-      for (const colors of colorOptions) {
-        try {
-          const { pack, manifest } = Mspix.buildPack(actions, profile, colors, key);
-          const adjustments = [];
-          if (stride > 1) adjustments.push("フレーム間引き 1/" + stride);
-          if (profile !== wantedProfile) adjustments.push("大きさ " + wantedProfile + "→" + profile);
-          if (colors !== wantedColors) adjustments.push("色数 " + wantedColors + "→" + colors);
-          built = {
-            pack, manifest, profile, colors,
-            previewActions: actions,
-            adjustments,
-          };
-          showResult();
-          refreshPreviewChoices();
-          startPreview();
-          $("download").disabled = false;
-          $("install").disabled = !("serial" in navigator);
-          return;
-        } catch (err) {
-          lastError = err;
-          if (err.message !== "pack_bytes_exceeded") break;
+      try {
+        const { pack, manifest } = Mspix.buildPack(actions, profile, colors, key, limit);
+        const adjustments = [];
+        if (profile !== wantedProfile) adjustments.push("大きさ " + wantedProfile + "→" + profile);
+        if (colors !== wantedColors) adjustments.push("色数 " + wantedColors + "→" + colors);
+        const dropped = names.filter((n) => alloc[n] < counts[n]);
+        if (dropped.length) {
+          adjustments.push("フレーム配分 " + names.map(
+            (n) => n + " " + alloc[n] + "/" + counts[n]).join(", "));
         }
+        built = {
+          pack, manifest, profile, colors, limit,
+          previewActions: actions,
+          adjustments,
+        };
+        showResult();
+        refreshPreviewChoices();
+        startPreview();
+        $("download").disabled = false;
+        $("install").disabled = !("serial" in navigator);
+        return;
+      } catch (err) {
+        lastError = err;
+        if (err.message !== "pack_bytes_exceeded") break;
       }
     }
   }
@@ -431,7 +462,7 @@ function showResult() {
   const { manifest, adjustments } = built;
   const lines = [
     "できました: " + manifest.total_size.toLocaleString() + " bytes" +
-      "（上限 " + Mspix.MAX_PACK_BYTES.toLocaleString() + " bytes）",
+      "（上限 " + built.limit.toLocaleString() + " bytes）",
     "大きさ " + manifest.width + "×" + manifest.height +
       " / 状態 " + manifest.action_count + "種 / 合計 " + manifest.total_frames + "フレーム",
   ];

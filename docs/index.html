@@ -19,9 +19,11 @@
   entirely in your browser. Nothing is uploaded.</p>
   <div class="notice warn">
     <strong>前提（正直な現状）</strong>:
-    StickS3向けにドット絵パックを受け付けるアバター対応ファームウェアは
-    現在準備中です。パック作成とダウンロードは今すぐ試せますが、
-    実機へのインストールは対応ファームウェア公開後になります。
+    パック上限512KiBの大きなパック（96×96や128×128）は、
+    対応ファームウェア（日本語サブセット版など、M5Burnerの
+    「Muse-Gadget For StickS3 (CJK)」系）が必要です。
+    公式ファームウェアのパック上限は64KiBなので、その場合は
+    下の設定で「64KiB（公式互換）」を選んでください。
     このブラウザ版の実機インストールも<strong>まだ実機未検証</strong>です。
   </div>
 </header>
@@ -45,7 +47,8 @@
     <p class="note">
       対応形式: GIF / APNG / アニメーションWebP / PNG / JPEG / 連番PNG（複数選択）/
       動画（mp4 / mov / webm など、ブラウザで再生できるもの）。
-      正方形・背景透過・キャラクターの位置一定がきれいに収まるコツです。
+      正方形・背景透過・全身構図でキャラクターの位置と大きさを
+      全状態で揃えるのがきれいに収まるコツです。
       1状態あたり最大30フレーム、全体で最大120フレームまで使います。
     </p>
   </section>
@@ -56,9 +59,13 @@
       <label>ドット絵の大きさ
         <select id="profile">
           <option value="32">32 × 32</option>
-          <option value="48" selected>48 × 48（既定）</option>
+          <option value="36">36 × 36</option>
+          <option value="40">40 × 40</option>
+          <option value="44">44 × 44</option>
+          <option value="48">48 × 48</option>
+          <option value="56">56 × 56</option>
           <option value="64">64 × 64</option>
-          <option value="96">96 × 96</option>
+          <option value="96" selected>96 × 96（既定）</option>
           <option value="128">128 × 128</option>
         </select>
       </label>
@@ -73,14 +80,21 @@
           <option value="64">64色</option>
         </select>
       </label>
+      <label>パック上限
+        <select id="pack-limit">
+          <option value="512" selected>512KiB（対応ファームウェア向け・既定）</option>
+          <option value="64">64KiB（公式ファームウェア互換）</option>
+        </select>
+      </label>
       <label class="check">
         <input type="checkbox" id="white-bg"> 白背景を透過にする
       </label>
       <button id="build" type="button">パックを作る</button>
     </div>
     <p class="note">
-      パック上限は64KiBです。収まらない場合はフレーム間引き→縮小→減色の順に
-      自動調整し、調整内容を表示します。
+      収まらない場合は、容量からフレーム数を状態ごとに配分し
+      （idle・speaking優先）、それでも無理なら大きさと色数を下げて
+      自動調整します。調整内容は表示されます。
     </p>
     <div class="preview-wrap">
       <div class="device">

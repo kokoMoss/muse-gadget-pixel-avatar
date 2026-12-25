@@ -34,14 +34,15 @@ function frame(profile, t, mood) {
   }
   return { rgba, durationMs: 100 };
 }
-const profile = 32;
+const profile = Number(process.argv[4] || 32);
 const actions = ["idle", "speaking", "happy"].map((name) => ({
   name,
   frames: Array.from({ length: 6 }, (_, i) => frame(profile, i / 6, name)),
 }));
 const key = new Uint8Array(32);
 for (let i = 0; i < 32; i++) key[i] = i;
-const { pack, manifest } = M.buildPack(actions, profile, 24, key);
+const limit = Number(process.argv[5] || 512 * 1024);
+const { pack, manifest } = M.buildPack(actions, profile, 24, key, limit);
 const bound = M.bindPack(pack, new Uint8Array(32).fill(0xab));
 fs.writeFileSync(process.argv[2], pack);
 fs.writeFileSync(process.argv[3], bound);
@@ -74,6 +75,25 @@ class BrowserPackTest(unittest.TestCase):
             bound_meta = validate_pack(bound_path.read_bytes())
             self.assertEqual(bound_meta["source_key"], "ab" * 32)
             self.assertEqual(bound_meta["payload_crc32"], meta["payload_crc32"])
+
+    def test_js_512k_pack_passes_validate_pack(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pack_path = Path(tmp) / "js-big.mspix"
+            bound_path = Path(tmp) / "js-big-bound.mspix"
+            proc = subprocess.run(
+                ["node", "-e", NODE_SCRIPT, str(ROOT), str(pack_path),
+                 str(bound_path), "96", str(512 * 1024)],
+                capture_output=True, text=True, check=True,
+            )
+            manifest = json.loads(proc.stdout)
+            pack = pack_path.read_bytes()
+            self.assertGreater(len(pack), 65536)  # 64KiB上限を超える
+            self.assertLessEqual(len(pack), 512 * 1024)
+            meta = validate_pack(pack, 512 * 1024)
+            self.assertEqual(meta["width"], 96)
+            self.assertEqual(meta["total_size"], manifest["total_size"])
 
 
 if __name__ == "__main__":

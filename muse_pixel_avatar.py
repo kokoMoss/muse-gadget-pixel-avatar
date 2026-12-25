@@ -150,32 +150,100 @@ def collect_sources(args) -> dict[str, Path]:
     return sources
 
 
+PROFILE_CANDIDATES = (128, 96, 64, 56, 48, 44, 40, 36, 32)
+# idle/speaking are on screen most, so they get extra frames first.
+PRIORITY_CYCLE = (
+    "idle", "speaking", "idle", "speaking", "listening", "thinking",
+    "working", "happy", "tap", "boot", "error", "off",
+)
+
+
+def allocate_frames(counts: dict[str, int], profile: int, colors: int,
+                    limit: int) -> dict[str, int] | None:
+    """Split the byte budget into per-action frame counts.
+
+    One frame costs 12 (header) + 2*colors (palette) + 2*profile^2
+    (indices + alpha); overhead is the 64-byte pack header plus an
+    8-byte header per action. Returns None when even one frame per
+    action does not fit at this profile.
+    """
+    frame_cost = 12 + 2 * colors + 2 * profile * profile
+    overhead = 64 + 8 * len(counts)
+    budget = (limit - overhead) // frame_cost
+    budget = min(budget, 120)
+    if budget < len(counts):
+        return None
+    alloc = {name: 1 for name in counts}
+    remaining = budget - len(counts)
+    while remaining > 0:
+        progressed = False
+        for name in PRIORITY_CYCLE:
+            if remaining <= 0:
+                break
+            if name in alloc and alloc[name] < counts[name]:
+                alloc[name] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            break
+    return alloc
+
+
+def pick_evenly(frames: list[bytes], count: int) -> list[bytes]:
+    """Pick `count` frames spread evenly over the clip (keeps the loop)."""
+    if count >= len(frames):
+        return frames
+    return [frames[(i * len(frames)) // count] for i in range(count)]
+
+
 def compile_with_fallback(inputs: dict[str, list[bytes]], args):
-    """64KiB上限に収まるまで、フレーム間引き→縮小→減色の順で自動調整する。"""
-    profiles = [p for p in (args.profile, 48, 32) if p <= args.profile]
-    profiles = list(dict.fromkeys(profiles))
+    """Fit the pack into the byte limit by allocating frames per action.
+
+    Tries the requested profile first, then smaller candidates. Within a
+    profile, frames are allocated from the budget (idle/speaking first)
+    instead of thinning every action by the same stride.
+    """
+    limit = args.pack_limit * 1024
+    counts = {name: min(len(frames), args.max_frames)
+              for name, frames in inputs.items()}
+    profiles = [p for p in PROFILE_CANDIDATES if p <= args.profile]
     last_err = None
-    for stride in (1, 2, 3, 4, 6, 8):
-        thinned = {name: frames[::stride][: args.max_frames]
-                   for name, frames in inputs.items()}
-        for profile in profiles:
-            for colors in dict.fromkeys((args.colors, 16, 12)):
-                try:
-                    result = compile_actions(
-                        thinned,
-                        profile=profile,
-                        colors=colors,
-                        dither=args.dither,
-                        frame_ms=min(args.frame_ms * stride, 5000),
-                        remove_white_background=args.remove_white_background,
-                    )
-                except AvatarError as err:
-                    last_err = err
-                    continue
-                if stride > 1 or profile != args.profile or colors != args.colors:
-                    print(f"容量に収めるため自動調整しました: "
-                          f"profile={profile}, colors={colors}, フレーム間引き=1/{stride}")
-                return result
+    for profile in profiles:
+        for colors in dict.fromkeys((args.colors, 16, 12)):
+            alloc = allocate_frames(counts, profile, colors, limit)
+            if alloc is None:
+                continue
+            thinned = {
+                name: pick_evenly(frames[: args.max_frames], alloc[name])
+                for name, frames in inputs.items()
+            }
+            # Keep the clip duration roughly constant when frames drop.
+            ratio = max(
+                counts[name] / alloc[name] for name in counts
+            )
+            try:
+                result = compile_actions(
+                    thinned,
+                    profile=profile,
+                    colors=colors,
+                    dither=args.dither,
+                    frame_ms=min(int(args.frame_ms * ratio), 5000),
+                    remove_white_background=args.remove_white_background,
+                    max_pack_bytes=limit,
+                )
+            except AvatarError as err:
+                last_err = err
+                continue
+            dropped = {name: counts[name] - alloc[name]
+                       for name in counts if alloc[name] < counts[name]}
+            if profile != args.profile or colors != args.colors or dropped:
+                detail = ", ".join(
+                    f"{name} {alloc[name]}/{counts[name]}フレーム"
+                    for name in ACTIONS if name in alloc
+                )
+                print(f"容量に収めるため自動調整しました: "
+                      f"profile={profile}, colors={colors}, {detail}")
+            return result
     raise SystemExit(
         f"パック化に失敗しました（{last_err.code if last_err else 'unknown'}）。"
         "状態の数を減らすか、素材のフレーム数を減らしてください。"
@@ -193,7 +261,7 @@ def build(args) -> Path:
         for name, path in sources.items()
     }
     result = compile_with_fallback(inputs, args)
-    meta = validate_pack(result.pack)
+    meta = validate_pack(result.pack, args.pack_limit * 1024)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(result.pack)
@@ -255,8 +323,12 @@ def main(argv=None) -> int:
     parser.add_argument("--action", action="append", metavar="名前=パス",
                         help="状態ごとの素材。繰り返し指定できます（例: --action idle=idle.mp4）")
     parser.add_argument("-o", "--output", default="avatar.mspix", help="出力パック（既定 avatar.mspix）")
-    parser.add_argument("--profile", type=int, choices=(32, 48, 64, 96, 128), default=48,
-                        help="ドット絵の1辺ピクセル数（既定48。容量に収まらなければ自動で下がります）")
+    parser.add_argument("--profile", type=int,
+                        choices=(32, 36, 40, 44, 48, 56, 64, 96, 128), default=96,
+                        help="ドット絵の1辺ピクセル数（既定96。容量に収まらなければ自動で下がります）")
+    parser.add_argument("--pack-limit", type=int, choices=(512, 64), default=512,
+                        help="パック上限KiB（既定512=対応ファームウェア向け。"
+                             "公式ファームウェアは64を指定）")
     parser.add_argument("--colors", type=int, default=24, help="色数 2..64（既定24）")
     parser.add_argument("--fps", type=int, default=10, help="動画から抜くフレームレート（既定10）")
     parser.add_argument("--max-frames", type=int, default=24,

@@ -37,7 +37,7 @@ class BuildTest(unittest.TestCase):
         rc = tool.main([str(folder), "-o", str(out)])
         self.assertEqual(rc, 0)
         pack = out.read_bytes()
-        self.assertLessEqual(len(pack), 65536)
+        self.assertLessEqual(len(pack), 512 * 1024)
         meta = validate_pack(pack)
         self.assertTrue(meta)
         self.assertTrue(out.with_suffix(".preview.png").is_file())
@@ -53,6 +53,34 @@ class BuildTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             tool.main(["--action", f"speaking={folder / 'speaking.gif'}",
                        "-o", str(self.dir / "b.mspix")])
+
+    def test_512k_pack_and_64k_compat(self):
+        folder = self.make_sample()
+        big = self.dir / "big.mspix"
+        rc = tool.main([str(folder), "-o", str(big),
+                        "--profile", "128", "--pack-limit", "512"])
+        self.assertEqual(rc, 0)
+        pack = big.read_bytes()
+        self.assertLessEqual(len(pack), 512 * 1024)
+        meta = validate_pack(pack, 512 * 1024)
+        self.assertEqual(meta["width"], 128)
+        small = self.dir / "small.mspix"
+        rc = tool.main([str(folder), "-o", str(small),
+                        "--profile", "128", "--pack-limit", "64"])
+        self.assertEqual(rc, 0)
+        pack = small.read_bytes()
+        self.assertLessEqual(len(pack), 65536)
+        validate_pack(pack, 65536)
+
+    def test_frame_allocation_priority(self):
+        counts = {"idle": 10, "speaking": 10, "happy": 10, "boot": 10}
+        alloc = tool.allocate_frames(counts, 96, 24, 512 * 1024)
+        self.assertIsNotNone(alloc)
+        # idle/speaking get at least as many frames as the others
+        self.assertGreaterEqual(alloc["idle"], alloc["happy"])
+        self.assertGreaterEqual(alloc["speaking"], alloc["boot"])
+        # 128px frames cannot fit one per action in 64KiB
+        self.assertIsNone(tool.allocate_frames(counts, 128, 24, 65536))
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg がない環境では動画テストを飛ばす")
     def test_video_build(self):
