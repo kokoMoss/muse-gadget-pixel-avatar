@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StickS3 Muse Gadget デバッグツール</title>
+<meta name="description" content="M5Stack StickS3 Muse Gadget のUSBシリアルデバッグページ。log.dump でログを取得できます。">
+<link rel="stylesheet" href="style.css">
+<style>
+  .debug-buttons { display:flex; flex-wrap:wrap; gap:.5rem; margin:.75rem 0; }
+  .debug-buttons button { padding:.5rem 1rem; }
+  #raw { min-height: 24rem; max-height: 70vh; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  .cmd-row { display:flex; gap:.5rem; margin:.75rem 0; }
+  .cmd-row input { flex:1; padding:.5rem; font-family:monospace; }
+  .status-line { font-weight:bold; }
+</style>
+</head>
+<body>
+<header>
+  <h1>StickS3 Muse Gadget デバッグツール</h1>
+  <p class="lead">
+    USBシリアル（WebSerial、115200bps）で実機と直接やり取りする開発者向けページです。
+    アバター変換ツールとは別ページで、素材は不要です。
+    対応ブラウザは Chrome / Edge です。
+  </p>
+  <div class="notice warn">
+    <strong>前提</strong>:
+    <code>log.dump</code> / <code>log.clear</code> は日本語サブセット版ファームウェア
+    （M5Burnerの「Muse-Gadget For StickS3 (CJK)」系、v1.2.0-ja512以降）の機能です。
+    公式ファームウェアでは応答しません。このページ自体も<strong>実機未検証</strong>です。
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2>使い方</h2>
+    <ol>
+      <li>StickS3をUSBでPCにつなぐ</li>
+      <li>「接続」ボタンを押し、ポート選択画面でStickS3を選ぶ</li>
+      <li>「log.dump（ログ取得）」を押す。前回起動分の警告・エラーと、今回起動分のログが表示される</li>
+      <li>「コピー」または「保存」でログを持ち帰る</li>
+    </ol>
+    <p>
+      ログで確認したい項目の例:
+    </p>
+    <ul>
+      <li><strong>音声まわり</strong>: 返答音声（TTS）を受け取っているか、再生開始・終了、音量・ミュート状態、スピーカー／コーデックのエラー。聞き取り完了時に音が1回だけ鳴って返答が読み上げられない場合、音声データ受信の行があるかどうかが切り分けになります。</li>
+      <li><strong>IMUまわり</strong>: IMU（BMI270）の初期化成否、振る・叩く・持ち上げる・逆さのジェスチャ判定、歩数。反応がない場合、初期化エラーが出ていないか、ジェスチャ判定の行が出るかどうかを確認してください。</li>
+      <li>そのほか: Wi-Fi再接続、ENV III（温湿度・気圧）の検出、パニック再起動の痕跡（前回分ログ）。</li>
+    </ul>
+    <p class="note">
+      下の絞り込み欄に <code>audio</code> や <code>imu</code> などと入れると、
+      該当行だけを表示できます（表示だけの絞り込みで、コピー・保存は全文です）。
+    </p>
+  </section>
+
+  <section>
+    <h2>接続とコマンド</h2>
+    <p id="status" class="status-line">未接続</p>
+    <div class="debug-buttons">
+      <button id="connect" type="button">接続</button>
+      <button id="disconnect" type="button" disabled>切断</button>
+      <button id="log-dump" type="button" disabled>log.dump（ログ取得）</button>
+      <button id="log-clear" type="button" disabled>log.clear（ログ消去）</button>
+      <button id="copy" type="button">コピー</button>
+      <button id="save" type="button">保存</button>
+      <button id="clear-view" type="button">表示を消す</button>
+    </div>
+    <div class="cmd-row">
+      <input id="cmd" type="text" placeholder="任意コマンド（例: status）。先頭の &gt; は自動で付きます" autocomplete="off" spellcheck="false">
+      <button id="send" type="button" disabled>送信</button>
+    </div>
+    <div class="cmd-row">
+      <input id="filter" type="text" placeholder="表示の絞り込み（例: audio / imu / error）" autocomplete="off" spellcheck="false">
+    </div>
+    <p class="note">
+      コマンドは <code>&gt;コマンド\n</code> 形式で送ります（実機のコンソール仕様）。
+      <code>log.dump</code> の応答は <code>@log.begin</code> 〜 <code>@log.current</code> 〜
+      <code>@log.end</code> で囲まれ、<code>log.clear</code> は <code>@log cleared</code> を返します。
+      受信データはそのまま下に表示されます。ログにはWi-FiのSSID等が含まれる場合があるため、
+      共有前に中身を確認してください。
+    </p>
+    <pre id="raw" class="log" aria-live="polite"></pre>
+  </section>
+</main>
+
+<footer>
+  <p>
+    <a href="./">アバター変換ツールへ戻る</a> /
+    <a href="https://github.com/kokoMoss/muse-gadget-pixel-avatar">GitHubリポジトリ</a>
+    （Apache-2.0）
+  </p>
+</footer>
+
+<script src="debug.js"></script>
+</body>
+</html>
