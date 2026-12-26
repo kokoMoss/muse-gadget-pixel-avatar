@@ -82,6 +82,51 @@
     </p>
     <pre id="raw" class="log" aria-live="polite"></pre>
   </section>
+  <section>
+    <h2>appだけ書き込み（設定を維持）</h2>
+    <p>
+      パーティション構成が同じ更新では、app部分（<code>muse-gadget.bin</code>）だけを
+      <code>ota_0</code>（<code>0x20000</code>、最大 <code>0x300000</code>）へ書き込むことで、
+      ペアリング・Wi-Fi設定・アバターパックを維持できます。
+      NVS領域とfiles領域には触れません。
+      M5Burnerのmerged bin（全上書き）とは違い、こちらは設定が消えません。
+    </p>
+    <div class="notice warn">
+      <strong>注意</strong>: 対象は ja512系パーティション
+      （ota_0 = 0x20000 / 0x300000）の実機です。パーティション構成が違う実機や、
+      merged bin・bootloader・partition-table を選ぶと壊れる場合があります。
+      app bin以外は選ばないでください。この機能も<strong>実機未検証</strong>です。
+    </div>
+    <h3>手順</h3>
+    <ol>
+      <li>上の「接続」でつないでいる場合は先に「切断」する</li>
+      <li>StickS3をダウンロードモードにする: 側面の電源ボタンを長押ししながらUSBを再接続し、緑LEDが点滅したら離す</li>
+      <li>app binファイルを選ぶ</li>
+      <li>「書き込み開始」を押し、ポート選択画面でStickS3を選ぶ。確認表示が出たら内容を確認して進める</li>
+      <li>完了後、自動で再起動を試みます。起動しない場合は電源ボタンを押してください</li>
+    </ol>
+    <div class="debug-buttons">
+      <input id="flash-file" type="file" accept=".bin">
+    </div>
+    <div class="cmd-row">
+      <label>書き込み先オフセット
+        <input id="flash-offset" type="text" value="0x20000" autocomplete="off" spellcheck="false">
+      </label>
+      <label>
+        <input id="flash-otadata" type="checkbox" checked>
+        otadataを初期化してota_0から起動（0x1d000を消去。設定・パックは消えません）
+      </label>
+    </div>
+    <div class="debug-buttons">
+      <button id="flash-start" type="button">書き込み開始</button>
+    </div>
+    <p id="flash-status" class="status-line">未選択</p>
+    <progress id="flash-progress" max="100" value="0" style="width:100%"></progress>
+    <p class="note">
+      ESP32-S3のROMブートローダ（SLIPプロトコル、1KBブロック）で書き込みます。
+      3MB級のappでは数分かかる場合があります。書き込み中はUSBを抜かないでください。
+    </p>
+  </section>
 </main>
 
 <footer>
