@@ -93,18 +93,37 @@
     </p>
     <div class="notice warn">
       <strong>注意</strong>: 対象は ja512系パーティション
-      （ota_0 = 0x20000 / 0x300000）の実機です。パーティション構成が違う実機や、
-      merged bin・bootloader・partition-table を選ぶと壊れる場合があります。
-      app bin以外は選ばないでください。この機能も<strong>実機未検証</strong>です。
+      （ota_0 = 0x20000 / 0x300000）の実機です。パーティション構成が違う実機では壊れる場合があります。
+      merged bin（全上書き用）を選んだ場合は、app部分（0x20000以降）だけを切り出して書き込みます。
+      bootloader・partition-table 単体は選ばないでください。この機能も<strong>実機未検証</strong>です。
     </div>
     <h3>手順</h3>
     <ol>
       <li>上の「接続」でつないでいる場合は先に「切断」する</li>
       <li>StickS3をダウンロードモードにする: 側面の電源ボタンを長押ししながらUSBを再接続し、緑LEDが点滅したら離す</li>
-      <li>app binファイルを選ぶ</li>
+      <li>M5Burnerのバージョンを選ぶか、手元のapp bin／merged binファイルを選ぶ</li>
       <li>「書き込み開始」を押し、ポート選択画面でStickS3を選ぶ。確認表示が出たら内容を確認して進める</li>
       <li>完了後、自動で再起動を試みます。起動しない場合は電源ボタンを押してください</li>
     </ol>
+    <h3>M5Burnerから取得</h3>
+    <p>
+      M5Burnerの公開カタログから「Muse-Gadget For StickS3 (CJK)」の公開済みバージョンを
+      バージョン名だけ並べます。選ぶとbinを取得し、merged binの場合はapp部分だけを切り出します。
+    </p>
+    <div class="notice warn">
+      <strong>非公開バージョンは取得できません</strong>:
+      公開カタログには公開済みバージョンしか載りません。
+      現在のバージョンが非公開（Private）の間は一覧に出てきません。
+      M5Burner側で公開に切り替えると、この一覧から選べるようになります。
+    </div>
+    <div class="debug-buttons">
+      <button id="burner-load" type="button">M5Burnerのバージョン一覧を取得</button>
+      <select id="burner-version" disabled>
+        <option value="">（未取得）</option>
+      </select>
+    </div>
+    <p id="burner-status" class="note">未取得</p>
+    <h3>手元のファイルから</h3>
     <div class="debug-buttons">
       <input id="flash-file" type="file" accept=".bin">
     </div>

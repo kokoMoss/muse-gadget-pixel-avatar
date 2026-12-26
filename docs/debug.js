@@ -248,6 +248,153 @@ class Slip {
   }
 }
 
+/* ---- M5Burner public catalogue ----
+ * GET https://m5burner-api.m5stack.com/api/firmware returns every public
+ * firmware (CORS reflects the origin). Private versions are not listed.
+ * Binaries live on https://m5burner-cdn.m5stack.com/firmware/<file>
+ * (CORS *, Range supported), so for a merged image we fetch only the
+ * app slice at 0x20000 instead of the whole 8MB.
+ */
+const BURNER_API = "https://m5burner-api.m5stack.com/api/firmware";
+const BURNER_CDN = "https://m5burner-cdn.m5stack.com/firmware/";
+const BURNER_FIRMWARE_NAME = "Muse-Gadget For StickS3 (CJK)";
+const APP_OFFSET_IN_MERGED = 0x20000;
+let burnerVersions = [];
+let selectedImage = null; // { name, bytes } ready-to-flash app image
+
+function burnerStatus(text) { $("burner-status").textContent = text; }
+
+/* Exact ESP32 image size from its header + segment table.
+ * Returns -1 when the buffer is not a plausible app image. */
+function espImageSize(buf) {
+  if (!buf || buf.length < 24 || buf[0] !== 0xe9) return -1;
+  const segments = buf[1];
+  if (segments < 1 || segments > 16) return -1;
+  let pos = 24;
+  for (let i = 0; i < segments; i++) {
+    if (pos + 8 > buf.length) return -1;
+    const len = buf[pos + 4] | (buf[pos + 5] << 8) |
+      (buf[pos + 6] << 16) | (buf[pos + 7] << 24);
+    if (len < 0 || pos + 8 + len > buf.length) return -1;
+    pos += 8 + len;
+  }
+  pos += (16 - ((pos + 1) % 16)) % 16; // pad so checksum ends on 16
+  pos += 1; // checksum byte
+  if (buf[23] === 1) pos += 32; // appended SHA-256
+  return pos <= buf.length ? pos : -1;
+}
+
+/* Accept an app bin as-is, or slice the app out of a merged image. */
+function extractAppImage(bytes, label) {
+  if (bytes.length <= FLASH_SLOT_SIZE) {
+    const size = espImageSize(bytes);
+    if (size < 0x1000) {
+      throw new Error(label + ": ESP32 appイメージとして読めません（マジック／セグメント不正）。");
+    }
+    return bytes.slice(0, size);
+  }
+  const slice = bytes.slice(APP_OFFSET_IN_MERGED,
+    APP_OFFSET_IN_MERGED + FLASH_SLOT_SIZE);
+  const size = espImageSize(slice);
+  if (size < 0x1000) {
+    throw new Error(label + ": merged binの0x20000にappイメージがありません。" +
+      "ja512系パーティションのmerged binですか？");
+  }
+  return slice.slice(0, size);
+}
+
+async function loadBurnerVersions() {
+  $("burner-load").disabled = true;
+  burnerStatus("M5Burnerの公開カタログを取得中…");
+  try {
+    const res = await fetch(BURNER_API);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const catalogue = await res.json();
+    const entry = catalogue.find((e) => e.name === BURNER_FIRMWARE_NAME);
+    const select = $("burner-version");
+    select.innerHTML = "";
+    if (!entry) {
+      burnerVersions = [];
+      select.disabled = true;
+      select.innerHTML = "<option value=\"\">（公開バージョンなし）</option>";
+      burnerStatus("「" + BURNER_FIRMWARE_NAME + "」は公開カタログにありません。" +
+        "非公開（Private）の間は取得できません。M5Burner側で公開に切り替えると選べるようになります。");
+      return;
+    }
+    burnerVersions = (entry.versions || [])
+      .filter((v) => v.published !== false && v.file)
+      .slice().reverse(); // newest first
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "バージョンを選んでください";
+    select.appendChild(placeholder);
+    burnerVersions.forEach((v, i) => {
+      const opt = document.createElement("option");
+      opt.value = String(i);
+      opt.textContent = v.version; // version name only
+      select.appendChild(opt);
+    });
+    select.disabled = burnerVersions.length === 0;
+    burnerStatus(burnerVersions.length
+      ? "公開済み " + burnerVersions.length + " バージョン。選ぶとbinを取得します。"
+      : "公開済みバージョンがありません。非公開の間は取得できません。");
+  } catch (err) {
+    burnerStatus("取得できませんでした: " + err.message);
+  } finally {
+    $("burner-load").disabled = false;
+  }
+}
+
+async function fetchBurnerVersion(index) {
+  const v = burnerVersions[index];
+  if (!v) return;
+  const url = BURNER_CDN + v.file;
+  selectedImage = null;
+  burnerStatus(v.version + " を取得中…");
+  try {
+    // Probe total size with a 1-byte range request.
+    const probe = await fetch(url, { headers: { Range: "bytes=0-0" } });
+    if (!probe.ok) throw new Error("HTTP " + probe.status);
+    const range = probe.headers.get("Content-Range") || "";
+    const total = parseInt((range.split("/")[1] || ""), 10);
+    await probe.arrayBuffer();
+    let bytes;
+    if (Number.isFinite(total) && total > FLASH_SLOT_SIZE) {
+      // Merged image: fetch only the app slice.
+      const end = Math.min(total, APP_OFFSET_IN_MERGED + FLASH_SLOT_SIZE) - 1;
+      const res = await fetch(url, {
+        headers: { Range: "bytes=" + APP_OFFSET_IN_MERGED + "-" + end },
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const slice = new Uint8Array(await res.arrayBuffer());
+      const size = espImageSize(slice);
+      if (size < 0x1000) {
+        throw new Error("merged binの0x20000にappイメージがありません。");
+      }
+      bytes = slice.slice(0, size);
+      burnerStatus(v.version + ": merged bin（" + total + " B）からapp部分 " +
+        bytes.length + " B を切り出しました。書き込み開始を押してください。");
+    } else {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      bytes = extractAppImage(new Uint8Array(await res.arrayBuffer()), v.version);
+      burnerStatus(v.version + ": app " + bytes.length +
+        " B を取得しました。書き込み開始を押してください。");
+    }
+    selectedImage = { name: BURNER_FIRMWARE_NAME + " " + v.version, bytes };
+    $("flash-file").value = "";
+    flashStatus(selectedImage.name + "（app " + bytes.length + " B）");
+  } catch (err) {
+    burnerStatus("取得できませんでした: " + err.message);
+  }
+}
+
+$("burner-load").addEventListener("click", loadBurnerVersions);
+$("burner-version").addEventListener("change", () => {
+  const value = $("burner-version").value;
+  if (value !== "") fetchBurnerVersion(parseInt(value, 10));
+});
+
 function words(...vals) {
   const out = [];
   for (const v of vals) out.push(v & 0xff, (v >> 8) & 0xff,
@@ -285,28 +432,40 @@ async function flashApp() {
     flashStatus("先に上の「切断」を押してください。");
     return;
   }
-  const file = $("flash-file").files[0];
-  if (!file) { flashStatus("app binファイルを選んでください。"); return; }
   const offset = parseInt($("flash-offset").value.trim(), 0);
   if (!Number.isFinite(offset) || offset < 0) {
     flashStatus("オフセットが不正です。"); return;
   }
-  if (file.size > FLASH_SLOT_SIZE) {
-    flashStatus("拒否: ファイル " + file.size + " B がスロット上限 " +
-      FLASH_SLOT_SIZE + " B を超えています。merged binではありませんか？");
-    return;
+  let image;
+  let imageName;
+  if (selectedImage) {
+    image = selectedImage.bytes;
+    imageName = selectedImage.name;
+  } else {
+    const file = $("flash-file").files[0];
+    if (!file) {
+      flashStatus("M5Burnerのバージョンを選ぶか、app binファイルを選んでください。");
+      return;
+    }
+    if (file.size < 0x1000) {
+      flashStatus("拒否: ファイルが小さすぎます。app binですか？"); return;
+    }
+    try {
+      image = extractAppImage(
+        new Uint8Array(await file.arrayBuffer()), file.name);
+    } catch (err) {
+      flashStatus("拒否: " + err.message);
+      return;
+    }
+    imageName = file.name;
   }
-  if (file.size < 0x1000) {
-    flashStatus("拒否: ファイルが小さすぎます。app binですか？"); return;
-  }
-  const image = new Uint8Array(await file.arrayBuffer());
-  if (image[0] !== 0xe9) {
-    flashStatus("拒否: ESP32 appイメージのマジック（0xE9）がありません。");
+  if (image.length > FLASH_SLOT_SIZE || image[0] !== 0xe9) {
+    flashStatus("拒否: appイメージがスロット上限を超えるか、マジック（0xE9）がありません。");
     return;
   }
   const eraseOtadata = $("flash-otadata").checked;
   const ok = confirm(
-    "書き込みますか？\n\nファイル: " + file.name + "（" + file.size + " B）\n" +
+    "書き込みますか？\n\n対象: " + imageName + "（app " + image.length + " B）\n" +
     "書き込み先: 0x" + offset.toString(16) + "（appスロット）\n" +
     (eraseOtadata ? "otadata（0x1d000）を初期化して ota_0 から起動します\n" : "") +
     "NVS（ペアリング・Wi-Fi）とfiles（アバターパック）には触れません。\n" +
@@ -345,7 +504,7 @@ async function flashApp() {
     await flashImage(slip, image, offset, "app");
     await slip.command(CMD.FLASH_END, words(0), 0, 5000).catch(() => {});
     flashStatus("完了しました。再起動を試みます。起動しない場合は電源ボタンを押してください。");
-    append("[app書き込み完了: " + file.name + " " + file.size + " B @ 0x" +
+    append("[app書き込み完了: " + imageName + " " + image.length + " B @ 0x" +
       offset.toString(16) + "]\n");
   } catch (err) {
     flashStatus("失敗: " + err.message);
@@ -360,5 +519,6 @@ async function flashApp() {
 $("flash-start").addEventListener("click", flashApp);
 $("flash-file").addEventListener("change", () => {
   const f = $("flash-file").files[0];
+  if (f) selectedImage = null;
   flashStatus(f ? f.name + "（" + f.size + " B）" : "未選択");
 });
